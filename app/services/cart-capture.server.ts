@@ -1,3 +1,4 @@
+import {validateCapturedItems} from './cart-migration-18435.mjs';
 import prisma from "../db.server";
 import { normalizeShop } from "../lib/shopify-admin.server";
 import { customerHasOrderSince } from "./order-check.server";
@@ -177,8 +178,16 @@ export async function captureLoggedInCustomerCart(payload: any) {
     throw new Error("Cart tracking is not enabled for this shop or tracker token is invalid");
   }
 
-  const lineItems = Array.isArray(payload.lineItems) ? payload.lineItems.slice(0, 50) : [];
-  const itemCount = Number(payload.itemCount || lineItems.reduce((sum: number, row: any) => sum + Number(row.quantity || 0), 0));
+  const lineItems = payload.lineItems;
+  const itemCount = payload.itemCount;
+  // Never silently truncate or store an incomplete positive cart over a complete record.
+  try { validateCapturedItems(lineItems,itemCount); } catch (error) {
+    // Tombstone: an incomplete newer capture must suppress an older complete cart
+    // during migration. No old cart contents are overwritten and no reminder is sent
+    // for the zero-item marker.
+    await prisma.customerCart.create({data:{shop,customerEmail:email,customerId:payload.customerId?String(payload.customerId):null,source:"INCOMPLETE_CAPTURE",itemCount:0,lineItems:[],lastCapturedAt:new Date(),lastItemAddedAt:new Date()}});
+    throw error;
+  }
 
   if (itemCount <= 0) {
     const customerId = payload.customerId ? String(payload.customerId) : null;
@@ -262,6 +271,7 @@ export async function captureLoggedInCustomerCart(payload: any) {
     customerEmail: email,
     cartToken: payload.cartToken ? String(payload.cartToken) : null,
     cartUrl: payload.cartUrl ? String(payload.cartUrl) : setting.storefrontUrl || `https://${shop}/cart`,
+    source: "LOGGED_IN_CART",
     itemCount,
     subtotal: payload.subtotal ? Number(payload.subtotal) : null,
     currencyCode: payload.currencyCode ? String(payload.currencyCode) : null,

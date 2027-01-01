@@ -1,3 +1,4 @@
+import {validateCapturedItems} from './cart-migration-18435.mjs';
 import prisma from "../db.server";
 import { normalizeShop } from "../lib/shopify-admin.server";
 
@@ -17,7 +18,7 @@ function normalizeItems(value: unknown) {
       quantity: Math.max(0, Number(item?.quantity || 0)),
     }))
     .filter((item) => item.variantId && item.quantity > 0)
-    .slice(0, 50);
+    ;
 }
 
 function countItems(value: unknown) {
@@ -99,6 +100,10 @@ export async function getSavedCartForAutoSync(payload: any) {
   });
 
   if (!saved) return { ok: true, enabled: true, lineItems: [] };
+
+  try { validateCapturedItems(saved.lineItems,saved.itemCount); } catch {
+    return {ok:true,enabled:true,reason:"incomplete_saved_cart",lineItems:[]};
+  }
 
   // Do not merge over an active browser cart. This prevents previously saved items
   // from being re-added after a customer manually removed one or more items.

@@ -14,7 +14,7 @@ export async function action({request}: ActionFunctionArgs) {
  try {
   const reader=request.body?.getReader(); if(!reader)throw Error('Missing body');
   const chunks: Uint8Array[]=[]; let size=0;
-  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>32768){await reader.cancel();return json({ok:false},{status:413,headers});}chunks.push(value);}
+  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536){await reader.cancel();return json({ok:false},{status:413,headers});}chunks.push(value);}
   const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   checkout=input.event==='CHECKOUT_STARTED';
   snapshot=normalizeSnapshot(input,process.env.HEADLESS_CART_CAPTURE_SHOP);
