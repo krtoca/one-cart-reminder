@@ -1,0 +1,1 @@
+export function legacyMonitor(records: Array<{id:string;customerId:string|null;customerEmail:string;source:string;itemCount:number;lineItems:unknown;subtotal:unknown;currencyCode:string|null;lastCapturedAt:Date;orderedAt:Date|null}>,options?:{page?:number;search?:string;now?:number}): {active:number;recent:number;total:number;page:number;ambiguous:number;carts:unknown[]};

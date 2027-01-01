@@ -8,6 +8,7 @@ import { authorized } from '../services/headless-cart-pilot.mjs';
 import { renderReminderEmail } from '../services/reminder-email-template.server';
 import { sendReminderEmail } from '../lib/email.server';
 import { candidateState } from '../services/headless-reminder-policy.mjs';
+import {legacyMonitor} from '../services/cart-monitor-readonly.mjs';
 import { settingsPatch, allowedRecipient } from '../services/headless-admin-policy.mjs';
 
 const headers={'Cache-Control':'private, no-store'};
@@ -24,6 +25,23 @@ export async function action({request}:ActionFunctionArgs){
  const {isEnabled,loggedInCartEnabled,abandonedCheckoutEnabled,daysAfter,dailySendHour,timezone,fromName,subject,headline,bodyText,buttonText,footerText,updatedAt}=setting;
  const publicSetting={isEnabled,loggedInCartEnabled,abandonedCheckoutEnabled,daysAfter,dailySendHour,timezone,fromName,subject,headline,bodyText,buttonText,footerText,updatedAt};
  const types=['HEADLESS_TEST','HEADLESS_ADMIN_TEST'];
+ if(input.op==='monitor-meta'){
+  // Only checkout metadata and settings; no duplicate cart counts from the pilot.
+  const [markers,logs,tests]=await Promise.all([
+   prisma.headlessCartPilot.findMany({where:{shop,itemCount:{gt:0},checkoutStartedAt:{not:null}},take:2001,select:{customerId:true,storeId:true,revision:true,lineItems:true,checkoutStartedAt:true}}),
+   prisma.reminderEmailLog.findMany({where:{shop,sourceType:{in:types}},orderBy:{sentAt:'desc'},take:50,select:{email:true,subject:true,ok:true,errorMessage:true,sentAt:true,sourceType:true}}),
+   prisma.reminderEmailLog.count({where:{shop,sourceType:{in:types},ok:true}})
+  ]);
+  return reply({setting:publicSetting,markers:markers.length>2000?null:markers,logs,tests,testEnabled:process.env.HEADLESS_REMINDER_TEST_SEND_ENABLED==='true',captureEnabled:process.env.HEADLESS_CART_CAPTURE_ENABLED==='true',testRecipient:process.env.HEADLESS_REMINDER_TEST_EMAIL||''});
+ }
+ if(input.op==='legacy-monitor'){
+  const page=Number.isInteger(input.page)&&input.page>=1&&input.page<=10000?input.page:1;
+  const search=typeof input.search==='string'?input.search.trim().slice(0,254):'';
+  const records=await prisma.customerCart.findMany({where:{shop,lastCapturedAt:{gte:new Date(Date.now()-30*86400000)}},orderBy:[{lastCapturedAt:'desc'},{id:'asc'}],take:20001,select:{id:true,customerId:true,customerEmail:true,source:true,itemCount:true,lineItems:true,subtotal:true,currencyCode:true,lastCapturedAt:true,orderedAt:true}});
+  if(records.length>20000)return reply({error:'Legacy cart monitor exceeds safe lookup limit'},503);
+  return reply(legacyMonitor(records,{page,search}));
+ }
+
  if(input.op==='cart-metrics'){
  // Independent of the list page and search. Bound synchronous catalog enrichment.
  const carts=await prisma.headlessCartPilot.findMany({where:{shop,itemCount:{gt:0}},orderBy:[{customerId:'asc'},{storeId:'asc'}],take:1001,select:{itemCount:true,lineItems:true,checkoutStartedAt:true}});

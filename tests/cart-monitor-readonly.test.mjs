@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {legacyMonitor} from '../app/services/cart-monitor-readonly.mjs';
+const now=Date.parse('2027-01-01T15:30:00Z');
+const row=(id,customerId,overrides={})=>({id,customerId,customerEmail:'test'+customerId+'@example.test',source:'LOGGED_IN_CART',itemCount:2,lineItems:[{title:'Product',quantity:2,price:'1.50'}],subtotal:'3.00',currencyCode:'CAD',lastCapturedAt:new Date(now-60000),orderedAt:null,...overrides});
+test('latest distinct nonempty legacy carts, amounts kept separate',()=>{const r=legacyMonitor([row('a','123456'),row('b','123457'),row('old','123456',{lastCapturedAt:new Date(now-90000)})],{now});assert.equal(r.active,2);assert.equal(r.recent,2);assert.equal(r.carts[0].subtotalCents,300);assert.equal(r.carts[0].complete,true);});
+test('new empty / cleared / incomplete capture prevents older positive cart from reappearing',()=>{for(const latest of [{itemCount:0},{orderedAt:new Date(now),source:'ORDER_CLEAR_MARKER'},{source:'INCOMPLETE_CAPTURE'}]){const r=legacyMonitor([row('old','123456',{lastCapturedAt:new Date(now-90000)}),row('new','123456',latest)],{now});assert.equal(r.active,0);}});
+test('identity aliases dedup but shared email distinct verified IDs remain separate',()=>{const e='test@example.test';const r=legacyMonitor([row('1','123456',{customerEmail:e}),row('2','123457',{customerEmail:e}),row('3',null,{customerEmail:e})],{now});assert.equal(r.active,2);assert.equal(r.ambiguous,1);});
+test('pagination and search do not change overall counts',()=>{const records=Array.from({length:30},(_,i)=>row(String(i),String(123456+i)));assert.equal(legacyMonitor(records,{page:2,now}).carts.length,5);assert.equal(legacyMonitor(records,{search:'123456',now}).total,1);});
