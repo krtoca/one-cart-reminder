@@ -1,3 +1,5 @@
+import {customerHasOrderSince} from "./order-check.server";
+import {customerIdentity} from "./order-cart-clear-184351.mjs";
 import {validateCapturedItems} from './cart-migration-18435.mjs';
 import prisma from "../db.server";
 import { normalizeShop } from "../lib/shopify-admin.server";
@@ -36,17 +38,10 @@ async function findRecentClearedCart(params: {
   email: string;
   customerId?: string | null;
   cartToken?: string | null;
+  since:Date;
 }) {
-  const recentCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const identityOr: any[] = [{ customerEmail: params.email }];
-
-  if (params.customerId) {
-    identityOr.push({ customerId: String(params.customerId) });
-  }
-
-  if (params.cartToken) {
-    identityOr.push({ cartToken: String(params.cartToken) });
-  }
+  const recentCutoff = new Date(Math.max(params.since.getTime(),Date.now() - 24 * 60 * 60 * 1000));
+  const identityOr = customerIdentity(params.email,params.customerId);
 
   return prisma.customerCart.findFirst({
     where: {
@@ -59,11 +54,11 @@ async function findRecentClearedCart(params: {
   });
 }
 
-async function markSavedCartAsCleared(id: string) {
+async function markSavedCartAsCleared(id: string,lastCapturedAt:Date) {
   const now = new Date();
 
-  return prisma.customerCart.update({
-    where: { id },
+  return prisma.customerCart.updateMany({
+    where: { id,orderedAt:null,lastCapturedAt },
     data: {
       itemCount: 0,
       subtotal: null,
@@ -95,7 +90,7 @@ export async function getSavedCartForAutoSync(payload: any) {
   }
 
   const saved = await prisma.customerCart.findFirst({
-    where: { shop, customerEmail: email, reminderSentAt: null, orderedAt: null, itemCount: { gt: 0 } },
+    where: { shop, OR:customerIdentity(email,customerId), reminderSentAt: null, orderedAt: null, itemCount: { gt: 0 } },
     orderBy: { lastItemAddedAt: "desc" },
   });
 
@@ -122,6 +117,7 @@ export async function getSavedCartForAutoSync(payload: any) {
     email,
     customerId,
     cartToken: currentCartToken || null,
+    since:saved.lastItemAddedAt,
   });
 
   if (recentCleared) {
@@ -136,7 +132,7 @@ export async function getSavedCartForAutoSync(payload: any) {
   // If the current empty cart has the same Shopify cart token as the saved cart,
   // treat it as a customer-cleared cart, not as a cart to restore.
   if (currentCartToken && saved.cartToken && currentCartToken === saved.cartToken) {
-    await markSavedCartAsCleared(saved.id);
+    await markSavedCartAsCleared(saved.id,saved.lastCapturedAt);
     return {
       ok: true,
       enabled: true,
@@ -172,6 +168,14 @@ export async function getSavedCartForAutoSync(payload: any) {
     };
   }
 
+  try {
+    if(await customerHasOrderSince({shop,email,customerId:saved.customerId,since:saved.lastItemAddedAt})){
+      await prisma.customerCart.updateMany({where:{id:saved.id,orderedAt:null,lastCapturedAt:saved.lastCapturedAt},data:{orderedAt:new Date(),itemCount:0,subtotal:null,lineItems:[]}});
+      return {ok:true,enabled:true,reason:"order_after_cart",lineItems:[]};
+    }
+  } catch {
+    return {ok:true,enabled:true,reason:"order_check_unavailable",lineItems:[]};
+  }
   return {
     ok: true,
     enabled: true,

@@ -1,3 +1,4 @@
+import {customerIdentity, staleOrderCapture} from "./order-cart-clear-184351.mjs";
 import {validateCapturedItems} from './cart-migration-18435.mjs';
 import prisma from "../db.server";
 import { normalizeShop } from "../lib/shopify-admin.server";
@@ -62,16 +63,15 @@ async function shouldSkipRecentlyClearedCart(params: {
   lineItems: any[];
 }) {
   const recentCutoff = new Date(Date.now() - 30 * 60 * 1000);
-  const identityOr: any[] = [{ customerEmail: params.email }];
-
-  if (params.customerId) {
-    identityOr.push({ customerId: String(params.customerId) });
-  }
+  const identityOr = customerIdentity(params.email,params.customerId);
+  const markers = await prisma.customerCart.findMany({where:{shop:params.shop,source:"ORDER_CLEAR_MARKER",orderedAt:{gte:recentCutoff},OR:identityOr},orderBy:{orderedAt:"desc"}});
+  if(markers.some(marker=>staleOrderCapture(marker,params.cartToken,params.lineItems)))return true;
 
   const recentCleared = await prisma.customerCart.findFirst({
     where: {
       shop: params.shop,
       orderedAt: { gte: recentCutoff },
+      source: {notIn:["ORDER_CLEAR_MARKER","ORDER_CLEARED_CART"]},
       OR: identityOr,
     },
     orderBy: { orderedAt: "desc" },
@@ -94,11 +94,7 @@ async function markActiveCartAsCleared(params: {
   email: string;
   customerId?: string | null;
 }) {
-  const or: any[] = [{ customerEmail: params.email }];
-
-  if (params.customerId) {
-    or.push({ customerId: String(params.customerId) });
-  }
+  const or = customerIdentity(params.email,params.customerId);
 
   const result = await prisma.customerCart.updateMany({
     where: {
@@ -127,16 +123,13 @@ async function recordEmptyCartUpdate(params: {
   currencyCode?: string | null;
 }) {
   const now = new Date();
-  const or: any[] = [{ customerEmail: params.email }];
-
-  if (params.customerId) {
-    or.push({ customerId: String(params.customerId) });
-  }
+  const or = customerIdentity(params.email,params.customerId);
 
   const existingEmpty = await prisma.customerCart.findFirst({
     where: {
       shop: params.shop,
       itemCount: 0,
+      source: {notIn:["ORDER_CLEAR_MARKER","ORDER_CLEARED_CART"]},
       OR: or,
     },
     orderBy: { lastCapturedAt: "desc" },
@@ -224,7 +217,7 @@ export async function captureLoggedInCustomerCart(payload: any) {
   const existing = await prisma.customerCart.findFirst({
     where: {
       shop,
-      customerEmail: email,
+      OR: customerIdentity(email,payload.customerId),
       reminderSentAt: null,
       orderedAt: null,
     },
@@ -236,12 +229,13 @@ export async function captureLoggedInCustomerCart(payload: any) {
       const ordered = await customerHasOrderSince({
         shop,
         email,
+        customerId: existing.customerId,
         since: existing.lastItemAddedAt || existing.lastCapturedAt,
       });
 
       if (ordered) {
-        await prisma.customerCart.update({
-          where: { id: existing.id },
+        await prisma.customerCart.updateMany({
+          where: { id: existing.id, orderedAt:null,lastCapturedAt:existing.lastCapturedAt },
           data: {
             orderedAt: new Date(),
             itemCount: 0,
@@ -281,8 +275,8 @@ export async function captureLoggedInCustomerCart(payload: any) {
   };
 
   if (existing) {
-    const updated = await prisma.customerCart.update({ where: { id: existing.id }, data });
-    return { ok: true, id: updated.id, updated: true };
+    const updated = await prisma.customerCart.updateMany({ where: { id: existing.id,orderedAt:null,lastCapturedAt:existing.lastCapturedAt }, data });
+    return { ok: true, id: existing.id, updated: updated.count===1, skipped:updated.count!==1 };
   }
 
   const created = await prisma.customerCart.create({ data });

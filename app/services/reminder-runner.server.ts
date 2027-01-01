@@ -196,9 +196,9 @@ export async function runReminderJobForShop(shop: string) {
           continue;
         }
 
-        const ordered = await customerHasOrderSince({ shop, email: cart.customerEmail, since: cart.lastItemAddedAt });
+        const ordered = await customerHasOrderSince({ shop, email: cart.customerEmail, customerId:cart.customerId, since: cart.lastItemAddedAt });
         if (ordered) {
-          await prisma.customerCart.update({ where: { id: cart.id }, data: { orderedAt: new Date() } });
+          await prisma.customerCart.updateMany({ where: { id: cart.id,orderedAt:null,lastCapturedAt:cart.lastCapturedAt }, data: { orderedAt: new Date(),itemCount:0,subtotal:null,lineItems:[] } });
           summary.skippedOrdered += 1;
           continue;
         }

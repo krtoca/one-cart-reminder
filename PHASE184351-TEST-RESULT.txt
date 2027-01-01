@@ -1,0 +1,6 @@
+Phase 184.35.1 — integrated cart migration and order clearing
+One Storefront: npm test complete, 4496 tests / 4495 PASS / 0 FAIL / 1 SKIP (existing live PostgreSQL integration test).
+Focused migration/clear tests: 10 PASS. Updated pre-existing static wiring test to assert delegated CAS helper, not removed inline implementation; behavioral tests verify exact CAS and no-op autosaves. Node syntax checks PASS.
+One Cart Reminder: node --test tests/*.test.mjs complete 21 PASS / 0 FAIL / 0 SKIP; npm run typecheck PASS; npm run build PASS (existing Remix future flag and Vite dynamic import warning).
+Test coverage includes mixed availability, unverified stock, removed/reduced quantities, wholly invalid cart protection, backup transaction and rollback, stale hash/target checks, no-op save, JSON field order, revision/quantity mismatch, CAS conflict, transient error after successful clear, order creation cutoff and idempotent marker, changed tokens and quantities, invalid order timestamp.
+No live production DB, Shopify stock/customer data, order delivery/webhook, payment/refund, or deployment executed. Real PostgreSQL schema/apply must be operator-verified. No historical cart bulk clearing. No new dependency changes; existing installed dependency trees reused for tests/build.
